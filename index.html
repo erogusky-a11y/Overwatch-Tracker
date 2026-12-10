@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Overwatch Match Log</title>
+<meta name="claude:search" content="A modern esports HUD styled match logger for Overwatch. Record each game's result, map, mode, your hero, both team compositions with role-grouped hero chips, and your stats, then see win rates by hero and map with a win-rate ring gauge. Dark glass panels with orange and cyan light, angled cut corners and tall condensed uppercase type; also called a match tracker, game log or stats tracker. Copy rows into Google Sheets or save a CSV.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Teko:wght@500;600;700&family=Saira:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quick, game-side, no fluff; a tool you fill in between queues.
+   IDEA: the post-match scoreboard, re-cut as a form you can fill in.
+   PICTURE: the entry form itself, top of page, with clickable hero chips for both teams.
+   COLOUR and TYPE: Overwatch orange band, white or charcoal ground; Barlow Condensed italic heads, Barlow body.
+   LAYOUT: band, form, summary tables, log, export; one column under 600px. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14161b);--panel:light-dark(#f3f4f6,#1c1f26);--ink:light-dark(#15171c,#eceef3);--mute:light-dark(#596070,#9ba2b1);--line:light-dark(#d9dce3,#2d313b);--acc:light-dark(#d95f08,#ff8a2a);--band:#f58a1f;--win:light-dark(#18794a,#4cc58a);--loss:light-dark(#bf2d25,#ff6e64);--draw:light-dark(#6b6f7a,#a3a8b4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;font-style:italic;font-weight:800;line-height:1.05;margin:0;text-wrap:balance}
+h2{font-size:30px;margin-bottom:14px}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn{min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}.btn:disabled{opacity:.55;cursor:default}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+.top{background:var(--band);color:#15171c}
+.top .wrap{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px 24px}
+.top h1{font-size:clamp(36px,6vw,52px)}
+.top p{margin:4px 0 0;font-weight:500}
+.rec{display:flex;gap:22px;flex-wrap:wrap}
+.rec div{font-family:"Barlow Condensed",sans-serif;font-weight:700;font-size:15px;line-height:1.1}
+.rec b{display:block;font-size:34px;font-style:italic;font-weight:800}
+#status{font-size:14px;margin-top:6px}
+</style>
+<header class="band top"><svg id="scene" aria-hidden="true" preserveAspectRatio="xMidYMax slice" shape-rendering="crispEdges"></svg><div class="wrap">
+  <div class="plate"><h1>Match log</h1><p>One row per game. Your hero, both comps, your numbers.</p><div id="status">Connecting…</div></div>
+  <div class="rec" id="rec" aria-live="polite"></div>
+</div></header>
+
+<style>
+.form{display:grid;gap:18px}
+.row{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+label.f{display:grid;gap:4px;font-size:14px;font-weight:600;color:var(--mute)}
+label.f input,label.f select,label.f textarea{min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px;color:var(--ink);font-weight:400}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{flex:1;min-height:48px;border:0;background:var(--bg);cursor:pointer;font-family:"Barlow Condensed",sans-serif;font-size:20px;font-weight:700;font-style:italic}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seg.res button[data-v=W][aria-pressed=true]{background:var(--win);color:#fff}
+.seg.res button[data-v=L][aria-pressed=true]{background:var(--loss);color:#fff}
+.teams{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr))}
+.team{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--panel)}
+.team h3{font-size:22px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.team h3 span{font:500 14px Barlow,sans-serif;color:var(--mute)}
+.rrow{margin-top:10px}.rlab{font-size:13px;font-weight:600;color:var(--mute)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.chip{min-height:36px;padding:4px 10px;border-radius:18px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:14px}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+#enemyBox .chip.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.chip.me{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--acc)}
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mute);min-height:44px}
+.chk input{width:20px;height:20px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#msg{color:var(--loss);font-weight:600}
+</style>
+<main>
+<section class="band"><div class="wrap form" id="form">
+  <h2 id="formTitle">Log a match</h2>
+  <div class="row">
+    <div><div class="rlab" id="lres">Result</div><div class="seg res" role="group" aria-labelledby="lres">
+      <button type="button" data-seg="result" data-v="W">Win</button><button type="button" data-seg="result" data-v="L">Loss</button><button type="button" data-seg="result" data-v="D">Draw</button></div></div>
+    <div><div class="rlab" id="lfmt">Format</div><div class="seg" role="group" aria-labelledby="lfmt">
+      <button type="button" data-seg="fmt" data-v="5v5">5v5</button><button type="button" data-seg="fmt" data-v="6v6">6v6</button></div></div>
+    <label class="f">Queue<select data-f="queue"><option>Competitive</option><option>Quick Play</option><option>Other</option></select></label>
+    <label class="f">Party<select data-f="party"><option>Solo</option><option>Duo</option><option>3-stack</option><option>4-stack</option><option>5-stack</option><option>6-stack</option></select></label>
+  </div>
+  <div class="row">
+    <label class="f">Map<select data-f="map" id="mapSel"></select></label>
+    <label class="f">Your hero<select data-f="hero" id="heroSel"></select></label>
+    <label class="f">Also played (swap)<select data-f="swap" id="swapSel"></select></label>
+    <label class="f">Date and time<input type="datetime-local" data-f="t"></label>
+  </div>
+  <div class="teams">
+    <div class="team" id="teamBox"><h3>Your team <span id="teamCount"></span></h3><div id="teamChips"></div></div>
+    <div class="team" id="enemyBox"><h3>Enemy team <span id="enemyCount"></span></h3><div id="enemyChips"></div></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="openQ"> Open queue (no role limits)</label>
+  <div class="row">
+    <label class="f">Eliminations<input type="number" min="0" inputmode="numeric" data-f="elims"></label>
+    <label class="f">Assists<input type="number" min="0" inputmode="numeric" data-f="assists"></label>
+    <label class="f">Deaths<input type="number" min="0" inputmode="numeric" data-f="deaths"></label>
+    <label class="f">Damage<input type="number" min="0" inputmode="numeric" data-f="dmg"></label>
+    <label class="f">Healing<input type="number" min="0" inputmode="numeric" data-f="heal"></label>
+    <label class="f">Mitigation<input type="number" min="0" inputmode="numeric" data-f="mit"></label>
+    <label class="f">Accuracy %<input type="number" min="0" max="100" inputmode="numeric" data-f="acc"></label>
+  </div>
+  <div class="row">
+    <label class="f">Rank after (optional)<input type="text" data-f="rank" placeholder="Gold 2"></label>
+    <label class="f">Length, minutes (optional)<input type="number" min="0" step="0.5" inputmode="decimal" data-f="len"></label>
+    <label class="f" style="grid-column:span 2">Notes<input type="text" data-f="notes" placeholder="Leaver, lag, tried new positioning…"></label>
+  </div>
+  <div class="actions"><button class="btn pri" id="saveBtn" type="button" disabled>Connecting…</button><button class="btn" id="clearBtn" type="button">Clear form</button><span id="msg" role="alert"></span></div>
+</div></section>
+
+<style>
+.sum{background:var(--panel)}
+.filters{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}
+.filters select{min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.grid2{display:grid;gap:24px;grid-template-columns:repeat(auto-fit,minmax(min(460px,100%),1fr))}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:8px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar{height:6px;border-radius:3px;background:var(--line);margin-top:4px;min-width:60px}.bar i{display:block;height:100%;border-radius:3px;background:var(--win)}
+.empty{color:var(--mute);padding:12px 0}
+.res-W{color:var(--win);font-weight:700}.res-L{color:var(--loss);font-weight:700}.res-D{color:var(--draw);font-weight:700}
+.mini{min-height:36px;padding:4px 10px;font-size:14px}
+</style>
+<section class="band sum"><div class="wrap">
+  <h2>How it's going</h2>
+  <div class="filters">
+    <label class="f">Queue<select id="fq"><option>All</option><option>Competitive</option><option>Quick Play</option><option>Other</option></select></label>
+    <label class="f">Format<select id="ff"><option>All</option><option>5v5</option><option>6v6</option></select></label>
+  </div>
+  <div class="grid2">
+    <div><h3 style="font-size:22px;margin-bottom:6px">By hero</h3><div class="scroll" id="byHero"></div></div>
+    <div><h3 style="font-size:22px;margin-bottom:6px">By map</h3><div class="scroll" id="byMap"></div></div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Every match</h2>
+  <div class="scroll"><table class="stack" id="logT"></table></div>
+  <div class="actions" style="margin-top:12px"><button class="btn" id="moreBtn" type="button" hidden>Show all</button></div>
+</div></section>
+
+<style>
+.exp{background:var(--panel)}
+.exp p{max-width:68ch;margin:0 0 12px}
+#out{width:100%;min-height:120px;margin-top:12px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);font:13px/1.4 ui-monospace,monospace}
+details{margin-top:24px;border-top:1px solid var(--line);padding-top:16px}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+details textarea{width:100%;min-height:110px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;display:none;gap:12px;align-items:center;z-index:9;max-width:calc(100vw - 32px)}
+#toast button{background:none;border:0;color:var(--band);font-weight:700;cursor:pointer;min-height:36px}
+</style>
+<section class="band exp"><div class="wrap">
+  <h2>Get it into a spreadsheet</h2>
+  <p>Copy the rows and paste them into Google Sheets or Excel: one cell per field. Untick the header to add matches under ones you've already pasted. You can also save a CSV, or bring one back in.</p>
+  <div class="actions">
+    <button class="btn pri" id="copyBtn" type="button">Copy rows for Sheets</button>
+    <label class="chk"><input type="checkbox" id="hdr" checked> Include header</label>
+    <label class="chk"><input type="checkbox" id="onlyF"> Only matches shown in the filters</label>
+    <button class="btn" id="dlBtn" type="button" hidden>Save CSV</button>
+    <label class="btn" style="display:inline-flex;align-items:center">Import CSV<input type="file" id="imp" accept=".csv,text/csv" hidden></label>
+  </div>
+  <textarea id="out" hidden readonly aria-label="Copied rows"></textarea>
+  <div id="syncBox" hidden style="margin-top:24px;border-top:1px solid var(--line);padding-top:16px">
+    <h3 style="font-size:24px;margin-bottom:8px">Send matches straight to Google Sheets</h3>
+    <p>Once this is set up, every match you save, edit or delete updates your sheet. Matches still save here first, so nothing gets lost if the sheet can't be reached.</p>
+    <div class="row" style="align-items:end"><label class="f" style="grid-column:span 2">Your sheet's web app URL<input type="url" id="syncUrl" placeholder="https://script.google.com/macros/s/…/exec"></label>
+      <div class="actions"><button class="btn" id="syncSave" type="button">Connect</button><button class="btn" id="syncAll" type="button">Send all matches</button></div></div>
+    <p id="syncStatus" style="margin-top:8px;color:var(--mute)"></p>
+    <details><summary>How to set up the sheet (about 3 minutes)</summary>
+      <ol style="max-width:68ch;padding-left:20px">
+        <li>Make a new Google Sheet. Open <b>Extensions → Apps Script</b>.</li>
+        <li>Delete what's there, paste the script below, and save.</li>
+        <li>Click <b>Deploy → New deployment</b>. Pick type <b>Web app</b>, set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>, then <b>Deploy</b> and approve the permissions.</li>
+        <li>Copy the web app URL, paste it above, and click <b>Connect</b>. Click <b>Send all matches</b> to fill the sheet with what you've already logged.</li>
+      </ol>
+      <p>Keep the URL to yourself: anyone who has it can add rows to that sheet.</p>
+      <div class="actions"><button class="btn" id="gsCopy" type="button">Copy script</button></div>
+      <pre id="gsPre" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:13px;max-height:320px;overflow:auto"></pre>
+    </details>
+  </div>
+  <details><summary>Add heroes or maps</summary>
+    <p>New hero or map that isn't listed? Add one per line. Heroes: <code>Name, tank</code> (or damage, support). Maps: <code>Name, Mode</code>.</p>
+    <div class="grid2"><label class="f">Extra heroes<textarea id="xh" placeholder="New Hero, support"></textarea></label><label class="f">Extra maps<textarea id="xm" placeholder="New Map, Push"></textarea></label></div>
+    <div class="actions" style="margin-top:10px"><button class="btn" id="xSave" type="button">Save lists</button></div>
+  </details>
+</div></section>
+</main>
+<div id="toast" role="status"><span id="toastT"></span><button type="button" id="toastB" hidden>Undo</button></div>
+
+<style>
+/* Big Noodle Titling (James Arboghast/Sentinel Type, freeware). Uses the font files if they sit next to this page or in a fonts/ folder; otherwise falls back to Teko. */
+@font-face{font-family:"Big Noodle";font-style:normal;font-display:swap;src:url("fonts/big_noodle_titling.ttf") format("truetype"),url("big_noodle_titling.ttf") format("truetype")}
+@font-face{font-family:"Big Noodle";font-style:italic;font-display:swap;src:url("fonts/big_noodle_titling_oblique.ttf") format("truetype"),url("big_noodle_titling_oblique.ttf") format("truetype")}
+:root{--disp:"Big Noodle",Teko,Saira,sans-serif}
+</style>
+<style>
+/* Modern HUD theme. VOICE: confident esports broadcast, crisp. IDEA: a post-match results screen and loadout menu.
+   PICTURE: header with a lit hex grid, light streaks and a large win-rate ring gauge beside the record.
+   COLOUR: one night palette in both themes; deep navy glass, orange for you, cyan for allies, red for enemies.
+   TYPE: Teko uppercase italic heads, Saira body. LAYOUT: angled cut-corner panels, slanted buttons, one column on phones. */
+:root,:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark;--bg:#070d1c;--panel:rgba(20,34,66,.72);--panel2:#1a2c52;--ink:#eef4ff;--mute:#93a6c8;--line:rgba(120,160,230,.22);--acc:#ff8a1f;--acc2:#2fd7ff;--band:#ff8a1f;--win:#2fd7ff;--loss:#ff4d62;--draw:#93a6c8;--ally:#2fd7ff;--foe:#ff4d62;--tank:#2fd7ff;--damage:#ff4d62;--support:#53e08a}
+body{font:16px/1.5 Saira,system-ui,sans-serif;background:radial-gradient(1200px 600px at 80% -10%,#16305e 0,transparent 60%),radial-gradient(900px 500px at -10% 40%,#2a1636 0,transparent 55%),var(--bg);background-attachment:fixed}
+h1,h2,h3{font-family:var(--disp);font-style:italic;font-weight:800;line-height:1.05;letter-spacing:0}
+h2{font-size:clamp(28px,3.6vw,38px);display:flex;align-items:center;gap:12px}
+h2::before{content:"";width:6px;height:1em;background:var(--acc);transform:skewX(-16deg);box-shadow:0 0 14px var(--acc)}
+h3{font-size:20px!important;color:var(--acc2)}
+.cut,.team,.btn,label.f input,label.f select,label.f textarea,.filters select,details textarea,#out,pre,#toast,.rec,.plate{--c:10px;clip-path:polygon(0 0,calc(100% - var(--c)) 0,100% var(--c),100% 100%,var(--c) 100%,0 calc(100% - var(--c)))}
+label.f input,label.f select,label.f textarea,.filters select,details textarea,#out,pre{--c:7px;background:rgba(6,12,28,.8)!important;border:1px solid var(--line)!important;border-radius:0!important;color:var(--ink)!important}
+label.f input:focus,label.f select:focus{border-color:var(--acc2)!important;box-shadow:inset 0 0 0 1px var(--acc2)}
+label.f{color:var(--mute);font-weight:500;font-size:13px;text-transform:none}
+.btn{--c:8px;border:0;border-radius:0;background:var(--panel2);color:var(--ink);font-family:var(--disp);font-style:italic;font-weight:700;font-size:18px;padding:8px 22px;transform:skewX(-10deg);transition:filter .15s}
+.btn:hover{filter:brightness(1.2)}
+.btn.pri{background:linear-gradient(90deg,#ff7a12,#ffa63d);color:#1a0d00;box-shadow:0 0 22px rgba(255,138,31,.35)}
+.mini{font-size:15px;min-height:36px;padding:4px 12px}
+.top{position:relative;overflow:hidden;background:#0b1630;color:var(--ink);padding-block:clamp(36px,6vw,72px);border-bottom:1px solid var(--line)}
+#scene{position:absolute;inset:0;width:100%;height:100%}
+.top .wrap{position:relative;align-items:center}
+.plate{background:none;padding:0;border:0;clip-path:none!important}
+.top h1{line-height:.95;color:#fff;text-shadow:0 0 28px rgba(255,138,31,.45),3px 3px 0 rgba(255,138,31,.55)}
+.top p{color:var(--ink);font-size:18px;margin-top:8px}
+#status{color:var(--acc2);font-size:14px}
+.rec{display:flex;align-items:center;gap:20px;background:rgba(10,20,44,.78);backdrop-filter:blur(6px);padding:16px 22px;border:0;box-shadow:inset 0 0 0 1px var(--line)}
+.gauge{width:112px;height:112px;flex:none}
+.rec .nums{display:grid;gap:8px}
+.rec .nums div{font-family:Saira,sans-serif;font-size:13px;color:var(--mute);font-weight:500;display:flex;align-items:baseline;gap:10px}
+.rec .nums b{font-family:var(--disp);font-style:italic;font-weight:800;font-size:30px;color:var(--ink);min-width:3.2ch;line-height:1}
+.seg{border:0;border-radius:0;background:rgba(6,12,28,.8);box-shadow:inset 0 0 0 1px var(--line);transform:skewX(-10deg)}
+.seg button{background:transparent;font-family:var(--disp);font-style:italic;font-weight:700;font-size:19px;color:var(--mute)}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--acc2);color:#04101f}
+.seg.res button[data-v=W][aria-pressed=true]{background:var(--win);color:#04101f;box-shadow:0 0 18px rgba(47,215,255,.5)}
+.seg.res button[data-v=L][aria-pressed=true]{background:var(--loss);color:#fff;box-shadow:0 0 18px rgba(255,77,98,.5)}
+.team{--c:14px;border:0;border-radius:0;background:var(--panel);backdrop-filter:blur(4px);box-shadow:inset 0 0 0 1px var(--line);padding:0 16px 14px}
+.team h3{margin:0 -16px 8px;padding:12px 16px 10px;display:flex;justify-content:space-between;align-items:baseline;color:#04101f!important;font-size:22px!important}
+#teamBox h3{background:linear-gradient(90deg,var(--ally),rgba(47,215,255,.55))}
+#enemyBox h3{background:linear-gradient(90deg,var(--foe),rgba(255,77,98,.55));color:#fff!important}
+.team h3 span{font-family:Saira,sans-serif;font-style:normal;font-weight:500;font-size:13px;color:inherit;opacity:.85}
+.rlab{display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:600;font-size:13px}
+.rlab svg{width:16px;height:16px}
+.chip{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:0;background:rgba(6,12,28,.6);color:var(--ink);padding:3px 10px 3px 3px;font-size:14px;transform:skewX(-8deg);transition:background .12s,border-color .12s}
+.chip>*{transform:skewX(8deg)}
+.chip:hover{border-color:var(--acc2)}
+.av{display:inline-grid;place-items:center;width:26px;height:26px;font:800 italic 13px/1 var(--disp);color:#04101f;flex:none}
+.av.tank{background:var(--tank)}.av.damage{background:var(--damage);color:#fff}.av.support{background:var(--support)}.av.none{background:var(--mute)}
+.chip.on{background:rgba(47,215,255,.18);border-color:var(--ally);box-shadow:inset 0 0 0 1px var(--ally),0 0 12px rgba(47,215,255,.25);font-weight:600}
+#enemyBox .chip.on{background:rgba(255,77,98,.18);border-color:var(--foe);box-shadow:inset 0 0 0 1px var(--foe),0 0 12px rgba(255,77,98,.25)}
+.chip.me{background:rgba(255,138,31,.22)!important;border-color:var(--acc)!important;box-shadow:inset 0 0 0 2px var(--acc),0 0 14px rgba(255,138,31,.35)!important}
+.who{display:inline-flex;align-items:center;gap:8px}
+.sum,.exp{background:rgba(10,20,44,.55);border-block:1px solid var(--line)}
+th{font-family:var(--disp);font-style:italic;font-weight:700;font-size:15px;color:var(--acc2)}
+th,td{border-bottom:1px solid var(--line)}
+tbody tr:hover{background:rgba(47,215,255,.05)}
+.bar{border-radius:0;height:5px;background:rgba(255,255,255,.08);transform:skewX(-20deg)}.bar i{border-radius:0;background:linear-gradient(90deg,var(--acc2),#8ef0ff);box-shadow:0 0 8px rgba(47,215,255,.6)}
+.tag{display:inline-block;font:800 italic 15px/1 var(--disp);padding:5px 10px;transform:skewX(-10deg);white-space:nowrap}
+.tag.W{background:var(--win);color:#04101f}.tag.L{background:var(--loss);color:#fff}.tag.D{background:var(--draw);color:#04101f}
+#toast{border-radius:0;background:linear-gradient(90deg,#ff7a12,#ffa63d);color:#1a0d00;font-weight:700}
+#toast button{color:#1a0d00;text-decoration:underline}
+summary{color:var(--acc2)}
+:focus-visible{outline:2px solid var(--acc2);outline-offset:3px}
+.chk input{accent-color:var(--acc)}
+/* Teko display pass */
+h1,h2,h3,.btn,.seg button,.tag,th,.rec .nums b,.av,.team h3{text-transform:uppercase;font-weight:600;letter-spacing:.02em}
+h1,h2,h3{line-height:.95}
+.top h1{font-size:clamp(60px,10vw,108px);font-weight:700}
+h2{font-size:clamp(38px,5vw,52px)}
+h3{font-size:26px!important}
+.team h3{font-size:28px!important;padding:10px 16px 6px}
+.btn{font-size:22px;padding:6px 22px 3px}
+.mini{font-size:18px;padding:3px 12px 0}
+.seg button{font-size:24px;padding-top:4px}
+.tag{font-size:19px;padding:4px 10px 1px}
+th{font-size:19px}
+.rec .nums b{font-size:38px;font-weight:700}
+.av{font-size:16px;padding-top:3px}
+/* Match the top to the summary and match-list sections */
+.top{background:#0a1430}
+#scene{opacity:.45}
+.top h1{text-shadow:none;color:var(--ink)}
+.rec{background:rgba(10,20,44,.55);box-shadow:inset 0 0 0 1px var(--line);backdrop-filter:none}
+#form{position:relative}
+main>section:first-child{background:rgba(10,20,44,.55);border-bottom:1px solid var(--line)}
+.team{background:transparent;box-shadow:none;padding:0 0 10px;clip-path:none}
+.team h3{background:none!important;margin:0 0 6px;padding:0 0 8px;border-bottom:1px solid var(--line);font-size:26px!important}
+#teamBox h3{color:var(--ally)!important}#enemyBox h3{color:var(--foe)!important}
+.team h3 span{color:var(--mute)}
+.chip{background:transparent;border-color:var(--line)}
+.chip.on{background:rgba(47,215,255,.12);box-shadow:none}
+#enemyBox .chip.on{background:rgba(255,77,98,.12);box-shadow:none}
+.chip.me{box-shadow:inset 0 0 0 1px var(--acc)!important}
+.seg{background:transparent}
+.seg.res button[data-v=W][aria-pressed=true],.seg.res button[data-v=L][aria-pressed=true]{box-shadow:none}
+.btn.pri{box-shadow:none}
+label.f input,label.f select,label.f textarea{background:transparent!important}
+@keyframes sweep{0%{transform:translateX(-30%)}100%{transform:translateX(130%)}}
+.sweep{animation:sweep 6s linear infinite}
+@media(max-width:600px){.rec{width:100%}.gauge{width:92px;height:92px}}
+</style>
+<script type="text/plain" id="gs">// Overwatch Match Log: receives matches from the match log page and keeps them in this sheet.
+// Deploy as a web app (Execute as: Me, Who has access: Anyone).
+const SHEET_NAME = 'Matches';
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const body = JSON.parse(e.postData.contents);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sh = ss.getSheetByName(SHEET_NAME) || ss.insertSheet(SHEET_NAME);
+    if (sh.getLastRow() === 0 && body.header) {
+      sh.appendRow(body.header);
+      sh.setFrozenRows(1);
+    }
+    const n = sh.getLastRow() - 1;
+    const ids = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(r => String(r[0])) : [];
+
+    if (body.action === 'delete') {
+      (body.ids || []).forEach(id => {
+        const i = ids.indexOf(String(id));
+        if (i >= 0) { sh.deleteRow(i + 2); ids.splice(i, 1); }
+      });
+    } else {
+      const added = [];
+      (body.rows || []).forEach(row => {
+        const i = ids.indexOf(String(row[0]));
+        if (i >= 0) sh.getRange(i + 2, 1, 1, row.length).setValues([row]);
+        else { added.push(row); ids.push(String(row[0])); }
+      });
+      if (added.length) sh.getRange(sh.getLastRow() + 1, 1, added.length, added[0].length).setValues(added);
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
+}
+</script>
+<script>
+{
+const H={tank:"D.Mon,D.Va,Domina,Doomfist,Hazard,Junker Queen,Mauga,Orisa,Ramattra,Reinhardt,Roadhog,Sigma,Winston,Wrecking Ball,Zarya",
+damage:"Anran,Ashe,Bastion,Cassidy,Echo,Emre,Freja,Genji,Hanzo,Hudson,Junkrat,Mei,Pharah,Reaper,Shion,Sierra,Sojourn,Soldier: 76,Symmetra,Torbjörn,Tracer,Vendetta,Venture,Widowmaker",
+support:"Ana,Baptiste,Brigitte,Doctrine,Illari,Jetpack Cat,Juno,Kiriko,Lifeweaver,Lúcio,Mercy,Mizuki,Moira,Sombra,Wuyang,Zenyatta"};
+const M={Control:"Antarctic Peninsula,Arena Victoriae,Busan,Gogadoro,Ilios,Lijiang Tower,Nepal,Oasis,Samoa,Wuxing University",
+Escort:"Circuit Royal,Dorado,Havana,Junkertown,Rialto,Route 66,Shambali Monastery,Watchpoint: Gibraltar",
+Hybrid:"Blizzard World,Eichenwalde,Hollywood,King's Row,Midtown,Numbani,Paraíso",
+Push:"Colosseo,Esperança,New Queen Street,Place Lacroix,Redwood Dam,Runasapi",
+Flashpoint:"Aatlis,New Junk City,Suravasa",Clash:"Hanaoka,Throne of Anubis",
+Assault:"Hanamura,Horizon Lunar Colony,Paris,Temple of Anubis,Volskaya Industries","Payload Race":"Powder Keg Mine,Thames District"};
+const ROLES=["tank","damage","support"],RN={tank:"Tank",damage:"Damage",support:"Support"};
+const LIM={"5v5":{tank:1,damage:2,support:2},"6v6":{tank:2,damage:2,support:2}};
+const NUMS=["elims","assists","deaths","dmg","heal","mit","acc","len"];
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ls={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const nowLocal=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16)};
+const todayStr=()=>nowLocal().slice(0,10);
+
+let settings={extraHeroes:"",extraMaps:""},matches=[],mode="connecting",DB=null,showAll=false,heroes,roleOf,maps,modeOf;
+
+const ICON={tank:'<path d="M8 1.5 14 4v4.2c0 3.3-2.6 5.6-6 6.8-3.4-1.2-6-3.5-6-6.8V4z"/>',damage:'<circle cx="8" cy="8" r="5.5"/><path d="M8 0.5v4M8 11.5v4M0.5 8h4M11.5 8h4"/>',support:'<path d="M6 1.5h4v4.5h4.5v4H10v4.5H6V10H1.5V6H6z"/>'};
+const roleIcon=r=>`<svg viewBox="0 0 16 16" fill="none" stroke="var(--${r})" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${ICON[r]}</svg>`;
+function initials(n){const w=n.split(/[^\p{L}\p{N}]+/u).filter(Boolean);return (w.length>1?w[0][0]+w[1][0]:n.replace(/[^\p{L}\p{N}]/gu,"").slice(0,2)).toUpperCase()}
+const sprite=name=>name?`<span class="av ${roleOf[name]||"none"}" aria-hidden="true">${esc(initials(name))}</span>`:"";
+function drawScene(){
+  const sv=$("#scene");if(!sv||sv.dataset.done)return;sv.dataset.done=1;const W=1200,H=400;sv.setAttribute("viewBox",`0 0 ${W} ${H}`);sv.setAttribute("preserveAspectRatio","xMidYMid slice");sv.removeAttribute("shape-rendering");
+  let hex="";const r=26,hw=r*Math.sqrt(3);for(let row=0;row<10;row++)for(let col=0;col<26;col++){const cx=col*hw+(row%2?hw/2:0)+500,cy=row*r*1.5;let d="";for(let k=0;k<6;k++){const a=Math.PI/3*k+Math.PI/6;d+=(k?"L":"M")+(cx+r*.92*Math.cos(a)).toFixed(1)+" "+(cy+r*.92*Math.sin(a)).toFixed(1)}hex+=`<path d="${d}Z"/>`}
+  sv.innerHTML=`<defs><linearGradient id="gBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1630"/><stop offset=".55" stop-color="#10224a"/><stop offset="1" stop-color="#2a1430"/></linearGradient>
+  <radialGradient id="gGlow" cx=".78" cy=".45" r=".5"><stop offset="0" stop-color="#ff8a1f" stop-opacity=".38"/><stop offset="1" stop-color="#ff8a1f" stop-opacity="0"/></radialGradient>
+  <linearGradient id="gHex" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2fd7ff" stop-opacity="0"/><stop offset=".6" stop-color="#2fd7ff" stop-opacity=".22"/><stop offset="1" stop-color="#2fd7ff" stop-opacity=".05"/></linearGradient>
+  <linearGradient id="gStreak" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+  <rect width="${W}" height="${H}" fill="url(#gBg)"/><rect width="${W}" height="${H}" fill="url(#gGlow)"/>
+  <g fill="none" stroke="url(#gHex)" stroke-width="1.2">${hex}</g>
+  <g opacity=".9"><polygon points="560,400 760,0 830,0 630,400" fill="#ff8a1f" opacity=".14"/><polygon points="660,400 860,0 880,0 680,400" fill="#2fd7ff" opacity=".2"/><polygon points="1010,400 1170,0 1240,0 1080,400" fill="#ff8a1f" opacity=".1"/></g>
+  <rect class="sweep" x="-200" y="0" width="260" height="${H}" fill="url(#gStreak)" transform="skewX(-20)"/>
+  <rect x="0" y="${H-3}" width="${W}" height="3" fill="#ff8a1f" opacity=".6"/>`;
+}
+function gauge(pct){const R=46,C=2*Math.PI*R,v=pct==null?0:pct;return `<svg class="gauge" viewBox="0 0 112 112" aria-hidden="true"><circle cx="56" cy="56" r="${R}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="9"/><circle cx="56" cy="56" r="${R}" fill="none" stroke="url(#gG)" stroke-width="9" stroke-dasharray="${(C*v/100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 56 56)" style="filter:drop-shadow(0 0 6px rgba(47,215,255,.7))"/><defs><linearGradient id="gG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2fd7ff"/><stop offset="1" stop-color="#8ef0ff"/></linearGradient></defs><text x="56" y="58" text-anchor="middle" fill="#eef4ff" font-family="Big Noodle,var(--disp)" font-style="italic" font-weight="700" font-size="38">${pct==null?"–":pct+"%"}</text><text x="56" y="76" text-anchor="middle" fill="#93a6c8" font-family="Saira,sans-serif" font-size="11">win rate</text></svg>`}
+const pref=Object.assign({fmt:"5v5",queue:"Competitive",party:"Solo"},ls.get("owlog.pref",{}));
+
+function buildLists(){
+  heroes={};ROLES.forEach(r=>heroes[r]=H[r].split(","));
+  (settings.extraHeroes||"").split("\n").forEach(l=>{const [n,r]=l.split(",").map(s=>(s||"").trim());const k=(r||"").toLowerCase();if(n&&heroes[k]&&!heroes[k].includes(n))heroes[k].push(n)});
+  roleOf={};ROLES.forEach(r=>heroes[r].forEach(h=>roleOf[h]=r));
+  maps={};Object.keys(M).forEach(k=>maps[k]=M[k].split(","));
+  (settings.extraMaps||"").split("\n").forEach(l=>{const [n,m]=l.split(",").map(s=>(s||"").trim());if(!n)return;const k=m||"Other";(maps[k]=maps[k]||[]);if(!maps[k].includes(n))maps[k].push(n)});
+  modeOf={};Object.keys(maps).forEach(k=>maps[k].forEach(n=>modeOf[n]=k));
+}
+
+let F;
+const blank=()=>({id:null,t:nowLocal(),fmt:pref.fmt,queue:pref.queue,party:pref.party,open:false,map:"",result:"",hero:"",swap:"",team:[],enemy:[],elims:"",assists:"",deaths:"",dmg:"",heal:"",mit:"",acc:"",rank:"",len:"",notes:""});
+
+function heroOpts(first){return `<option value="">${first}</option>`+ROLES.map(r=>`<optgroup label="${RN[r]}">${heroes[r].map(h=>`<option>${esc(h)}</option>`).join("")}</optgroup>`).join("")}
+function renderForm(){
+  $("#mapSel").innerHTML=`<option value="">Choose map</option>`+Object.keys(maps).map(k=>`<optgroup label="${esc(k)}">${maps[k].map(n=>`<option>${esc(n)}</option>`).join("")}</optgroup>`).join("");
+  $("#heroSel").innerHTML=heroOpts("Choose hero");$("#swapSel").innerHTML=heroOpts("None");
+  $$("[data-f]").forEach(el=>{el.value=F[el.dataset.f]??""});
+  $("#openQ").checked=!!F.open;
+  $("#formTitle").textContent=F.id?"Edit match":"Log a match";
+  $("#saveBtn").textContent=mode==="connecting"?"Connecting…":F.id?"Update match":"Save match";
+  $("#saveBtn").disabled=mode==="connecting";
+  renderSeg();renderComps();
+}
+function renderSeg(){$$("[data-seg]").forEach(b=>b.setAttribute("aria-pressed",F[b.dataset.seg]===b.dataset.v))}
+function compHTML(side){
+  const sel=F[side],lim=LIM[F.fmt];
+  return ROLES.map(r=>{const n=sel.filter(h=>roleOf[h]===r).length;
+    return `<div class="rrow"><span class="rlab">${roleIcon(r)} ${RN[r]} ${F.open?n:n+"/"+lim[r]}</span><div class="chips">${heroes[r].map(h=>{const on=sel.includes(h);return `<button type="button" class="chip${on?" on":""}${side==="team"&&h===F.hero?" me":""}" data-side="${side}" data-h="${esc(h)}" aria-pressed="${on}">${sprite(h)}<span>${esc(h)}</span></button>`}).join("")}</div></div>`}).join("");
+}
+function renderComps(){
+  const tot=F.fmt==="6v6"?6:5;
+  $("#teamChips").innerHTML=compHTML("team");$("#enemyChips").innerHTML=compHTML("enemy");
+  $("#teamCount").textContent=`${F.team.length} of ${tot}, your hero ringed`;$("#enemyCount").textContent=`${F.enemy.length} of ${tot}`;
+}
+function addHero(side,h){
+  const sel=F[side],r=roleOf[h],tot=F.fmt==="6v6"?6:5,keep=x=>side==="team"&&x===F.hero;
+  if(F.open){if(sel.length>=tot){const i=sel.findIndex(x=>!keep(x));if(i<0)return;sel.splice(i,1)}}
+  else{const same=sel.filter(x=>roleOf[x]===r);if(same.length>=LIM[F.fmt][r]){const d=same.find(x=>!keep(x));if(!d)return;sel.splice(sel.indexOf(d),1)}}
+  sel.push(h);
+}
+function refit(){["team","enemy"].forEach(s=>{const old=F[s];F[s]=[];if(s==="team"&&F.hero)addHero(s,F.hero);old.forEach(h=>{if(!F[s].includes(h))addHero(s,h)})})}
+
+function msg(t){$("#msg").textContent=t}
+let toastTimer,undoFn=null;
+function toast(t,undo){$("#toastT").textContent=t;undoFn=undo||null;$("#toastB").hidden=!undo;$("#toast").style.display="flex";clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$("#toast").style.display="none";undoFn=null},undo?7000:3000)}
+
+let chain=Promise.resolve();
+function persist(times){
+  if(mode!=="cloud"){ls.set("owlog.matches",matches);return Promise.resolve()}
+  const ks=[...new Set(times.filter(Boolean).map(t=>"m-"+t.slice(0,7)))];
+  chain=chain.then(async()=>{for(const k of ks){const list=matches.filter(x=>"m-"+x.t.slice(0,7)===k);const ref=DB.doc(k);if(list.length)await ref.set({matches:list});else await ref.delete()}})
+    .catch(e=>toast(e&&e.code==="quota_exceeded"?"Storage is full. Save a CSV, then delete old matches.":"Couldn't save to your account. Save a CSV to be safe."));
+  return chain;
+}
+function saveSettings(){if(mode==="cloud")chain=chain.then(()=>DB.doc("settings").set({...settings})).catch(()=>toast("Couldn't save your lists."));else ls.set("owlog.settings",settings)}
+
+async function save(){
+  if(!F.result||!F.map||!F.hero){msg("Pick a result, a map and your hero first.");return}
+  msg("");
+  const m={...F,team:[...F.team],enemy:[...F.enemy],mode:modeOf[F.map]||"",id:F.id||"m"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)};
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(m.t))m.t=nowLocal();
+  NUMS.forEach(k=>{m[k]=m[k]===""||m[k]==null||isNaN(+m[k])?"":+m[k]});
+  const i=matches.findIndex(x=>x.id===m.id),prev=i>=0?matches[i]:null;
+  if(prev)matches[i]=m;else matches.push(m);
+  Object.assign(pref,{fmt:m.fmt,queue:m.queue,party:m.party});ls.set("owlog.pref",pref);
+  F=blank();renderForm();renderData();
+  toast(prev?"Match updated":"Match saved");
+  queueSync({action:"upsert",rows:[rowOf(m)]});
+  await persist([m.t,prev&&prev.t]);
+}
+function del(id){
+  const i=matches.findIndex(x=>x.id===id);if(i<0)return;const [m]=matches.splice(i,1);
+  renderData();persist([m.t]);queueSync({action:"delete",ids:[m.id]});
+  toast("Match deleted",()=>{matches.push(m);renderData();persist([m.t]);queueSync({action:"upsert",rows:[rowOf(m)]})});
+}
+function edit(id){const m=matches.find(x=>x.id===id);if(!m)return;F={...blank(),...m,team:[...(m.team||[])],enemy:[...(m.enemy||[])]};NUMS.forEach(k=>F[k]=F[k]===""?"":String(F[k]));renderForm();$("#form").scrollIntoView({behavior:"smooth"})}
+
+const filtered=()=>{const q=$("#fq").value,f=$("#ff").value;return matches.filter(m=>(q==="All"||m.queue===q)&&(f==="All"||m.fmt===f))};
+const rec=list=>{const w=list.filter(m=>m.result==="W").length,l=list.filter(m=>m.result==="L").length,d=list.length-w-l;return{w,l,d,n:list.length,pct:w+l?Math.round(100*w/(w+l)):null}};
+const avg=(list,k)=>{const v=list.map(m=>m[k]).filter(x=>x!==""&&x!=null&&!isNaN(x));return v.length?v.reduce((a,b)=>a+ +b,0)/v.length:null};
+const fmtN=(v,d=0)=>v==null?"–":v.toLocaleString(undefined,{maximumFractionDigits:d});
+const wl=r=>`${r.w}–${r.l}${r.d?"–"+r.d:""}`;
+function group(list,key){const g={};list.forEach(m=>{const k=m[key]||"–";(g[k]=g[k]||[]).push(m)});return Object.entries(g).sort((a,b)=>b[1].length-a[1].length)}
+const pctCell=r=>`<td class="n">${r.pct==null?"–":r.pct+"%"}<div class="bar"><i style="width:${r.pct||0}%"></i></div></td>`;
+
+function renderData(){
+  const list=filtered(),all=rec(list),today=rec(list.filter(m=>(m.t||"").slice(0,10)===todayStr()));
+  $("#rec").innerHTML=`${gauge(all.pct)}<div class="nums"><div><b>${wl(all)}</b>Record</div><div><b>${today.n?wl(today):"–"}</b>Today</div><div><b>${all.n}</b>Games</div></div>`;
+  const hs=group(list,"hero");
+  $("#byHero").innerHTML=hs.length?`<table class="stack"><thead><tr><th>Hero</th><th class="n">Games</th><th class="n">W–L</th><th class="n">Win %</th><th class="n">Elims</th><th class="n">Deaths</th><th class="n">Damage</th><th class="n">Healing</th><th class="n">Acc.</th></tr></thead><tbody>${hs.map(([h,ms])=>{const r=rec(ms);return `<tr><td><span class="who">${sprite(h)}${esc(h)}</span></td><td class="n">${r.n}</td><td class="n">${wl(r)}</td>${pctCell(r)}<td class="n">${fmtN(avg(ms,"elims"),1)}</td><td class="n">${fmtN(avg(ms,"deaths"),1)}</td><td class="n">${fmtN(avg(ms,"dmg"))}</td><td class="n">${fmtN(avg(ms,"heal"))}</td><td class="n">${avg(ms,"acc")==null?"–":fmtN(avg(ms,"acc"))+"%"}</td></tr>`}).join("")}</tbody></table>`:`<p class="empty">No matches yet. Averages are per game.</p>`;
+  const mp=group(list,"map");
+  $("#byMap").innerHTML=mp.length?`<table class="stack"><thead><tr><th>Map</th><th>Mode</th><th class="n">Games</th><th class="n">W–L</th><th class="n">Win %</th></tr></thead><tbody>${mp.map(([n,ms])=>{const r=rec(ms);return `<tr><td>${esc(n)}</td><td>${esc(ms[0].mode||modeOf[n]||"")}</td><td class="n">${r.n}</td><td class="n">${wl(r)}</td>${pctCell(r)}</tr>`}).join("")}</tbody></table>`:`<p class="empty">Maps show up here after your first match.</p>`;
+  const sorted=[...matches].sort((a,b)=>(b.t||"").localeCompare(a.t||"")),shown=showAll?sorted:sorted.slice(0,50);
+  $("#moreBtn").hidden=showAll||sorted.length<=50;$("#moreBtn").textContent=`Show all ${sorted.length}`;
+  $("#logT").innerHTML=sorted.length?`<thead><tr><th>Date</th><th>Result</th><th>Map</th><th>Hero</th><th>Queue</th><th class="n">E / A / D</th><th class="n">Damage</th><th class="n">Healing</th><th class="n">Mit.</th><th class="n">Acc.</th><th>Enemy comp</th><th>Notes</th><th></th></tr></thead><tbody>${shown.map(m=>`<tr><td style="white-space:nowrap">${esc((m.t||"").replace("T"," "))}</td><td>${m.result?`<span class="tag ${esc(m.result)}">${{W:"Victory",L:"Defeat",D:"Draw"}[m.result]}</span>`:""}</td><td>${esc(m.map)}</td><td><span class="who">${sprite(m.hero)}${esc(m.hero)}</span>${m.swap?" → "+esc(m.swap):""}</td><td>${esc(m.queue)} ${esc(m.fmt)}</td><td class="n">${[m.elims,m.assists,m.deaths].map(v=>v===""?"–":esc(v)).join(" / ")}</td><td class="n">${m.dmg===""?"–":fmtN(+m.dmg)}</td><td class="n">${m.heal===""?"–":fmtN(+m.heal)}</td><td class="n">${m.mit===""?"–":fmtN(+m.mit)}</td><td class="n">${m.acc===""?"–":esc(m.acc)+"%"}</td><td>${esc((m.enemy||[]).join(", "))}</td><td>${esc(m.notes)}</td><td style="white-space:nowrap"><button class="btn mini" data-edit="${esc(m.id)}">Edit</button> <button class="btn mini" data-del="${esc(m.id)}">Delete</button></td></tr>`).join("")}</tbody>`:`<tbody><tr><td class="empty">Your matches will be listed here, newest first.</td></tr></tbody>`;
+}
+
+const COLS=[["Date",m=>(m.t||"").replace("T"," ")],["Format",m=>m.fmt],["Queue",m=>m.queue],["Open queue",m=>m.open?"Yes":""],["Map",m=>m.map],["Mode",m=>m.mode],["Result",m=>({W:"Win",L:"Loss",D:"Draw"}[m.result]||"")],["Party",m=>m.party],["Hero",m=>m.hero],["Also played",m=>m.swap],["Team comp",m=>(m.team||[]).join(" / ")],["Enemy comp",m=>(m.enemy||[]).join(" / ")],["Eliminations",m=>m.elims],["Assists",m=>m.assists],["Deaths",m=>m.deaths],["Damage",m=>m.dmg],["Healing",m=>m.heal],["Mitigation",m=>m.mit],["Accuracy %",m=>m.acc],["Rank after",m=>m.rank],["Length (min)",m=>m.len],["Notes",m=>m.notes]];
+const HEADER=["ID",...COLS.map(c=>c[0])],rowOf=m=>[m.id,...COLS.map(([,f])=>{const v=f(m);return v==null?"":v})];
+const sync={url:ls.get("owlog.sheetUrl",""),queue:ls.get("owlog.queue",[]),busy:false};
+const canSync=()=>!(window.claude&&window.claude.use)&&!!sync.url;
+function syncStatus(t){$("#syncStatus").textContent=t}
+function queueSync(msg){if(!canSync())return;sync.queue.push(msg);ls.set("owlog.queue",sync.queue);flush()}
+async function flush(){
+  if(sync.busy||!canSync()||!sync.queue.length)return;sync.busy=true;syncStatus("Sending to your sheet…");
+  try{while(sync.queue.length){await fetch(sync.url,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({...sync.queue[0],header:HEADER})});sync.queue.shift();ls.set("owlog.queue",sync.queue)}syncStatus("Sheet is up to date.")}
+  catch(e){syncStatus(`Couldn't reach your sheet. ${sync.queue.length} change${sync.queue.length===1?"":"s"} will send next time.`)}
+  finally{sync.busy=false}
+}
+function table(sep,hdr){
+  const list=($("#onlyF").checked?filtered():matches).slice().sort((a,b)=>(a.t||"").localeCompare(b.t||""));
+  const cell=v=>{v=String(v??"");if(sep==="\t")return v.replace(/[\t\r\n]+/g," ");return /[",\r\n]/.test(v)?`"${v.replace(/"/g,'""')}"`:v};
+  const rows=list.map(m=>COLS.map(([,f])=>cell(f(m))).join(sep));
+  if(hdr)rows.unshift(COLS.map(([h])=>cell(h)).join(sep));
+  return {text:rows.join("\r\n"),n:list.length};
+}
+async function copyRows(){
+  const {text,n}=table("\t",$("#hdr").checked);if(!n){toast("Nothing to copy yet.");return}
+  try{await navigator.clipboard.writeText(text);$("#out").hidden=true;toast(`Copied ${n} match${n===1?"":"es"}. Paste into Sheets.`)}
+  catch(e){const o=$("#out");o.hidden=false;o.value=text;o.focus();o.select();toast("Couldn't copy automatically. The rows are selected below: press Ctrl+C.")}
+}
+function parseCSV(s){const rows=[];let row=[],v="",q=false;for(let i=0;i<s.length;i++){const c=s[i];if(q){if(c==='"'){if(s[i+1]==='"'){v+='"';i++}else q=false}else v+=c}else if(c==='"')q=true;else if(c===","){row.push(v);v=""}else if(c==="\n"||c==="\r"){if(c==="\r"&&s[i+1]==="\n")i++;row.push(v);rows.push(row);row=[];v=""}else v+=c}if(v!==""||row.length){row.push(v);rows.push(row)}return rows.filter(r=>r.some(x=>x.trim()!==""))}
+async function importCSV(file){
+  const rows=parseCSV((await file.text()).replace(/^\ufeff/,""));if(rows.length<2){toast("That file has no matches in it.");return}
+  const idx={};rows[0].forEach((h,i)=>idx[h.trim()]=i);const g=(r,h)=>idx[h]==null?"":(r[idx[h]]||"").trim();
+  if(idx["Date"]==null||idx["Map"]==null){toast("That CSV doesn't look like one from this page.");return}
+  const keyOf=m=>[m.t,m.map,m.hero,m.result].join("|"),have=new Set(matches.map(keyOf)),times=[];let added=0;
+  rows.slice(1).forEach((r,j)=>{const res={Win:"W",Loss:"L",Draw:"D"}[g(r,"Result")]||"";const m={id:"i"+Date.now().toString(36)+j,t:g(r,"Date").replace(" ","T").slice(0,16),fmt:g(r,"Format")||"5v5",queue:g(r,"Queue"),open:g(r,"Open queue")==="Yes",map:g(r,"Map"),mode:g(r,"Mode"),result:res,party:g(r,"Party"),hero:g(r,"Hero"),swap:g(r,"Also played"),team:g(r,"Team comp").split(" / ").filter(Boolean),enemy:g(r,"Enemy comp").split(" / ").filter(Boolean),elims:g(r,"Eliminations"),assists:g(r,"Assists"),deaths:g(r,"Deaths"),dmg:g(r,"Damage"),heal:g(r,"Healing"),mit:g(r,"Mitigation"),acc:g(r,"Accuracy %"),rank:g(r,"Rank after"),len:g(r,"Length (min)"),notes:g(r,"Notes")};
+    NUMS.forEach(k=>{m[k]=m[k]===""||isNaN(+m[k])?"":+m[k]});
+    if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(m.t)||have.has(keyOf(m)))return;have.add(keyOf(m));matches.push(m);times.push(m.t);added++});
+  if(added)queueSync({action:"upsert",rows:matches.slice(-added).map(rowOf)});
+  renderData();toast(added?`Imported ${added} match${added===1?"":"es"}.`:"No new matches in that file.");if(added)await persist(times);
+}
+
+function status(){$("#status").textContent=mode==="cloud"?"Saving to your Claude account. Only you can see your matches.":mode==="local"?"Saving in this browser only. Save a CSV now and then as a backup.":mode==="offline"?"Lost the connection to your account. Save a CSV before closing.":"Connecting…"}
+function useLocal(){if(mode!=="connecting")return;mode="local";matches=ls.get("owlog.matches",[]);settings=Object.assign({extraHeroes:"",extraMaps:""},ls.get("owlog.settings",{}));afterLoad()}
+function afterLoad(){buildLists();$("#xh").value=settings.extraHeroes||"";$("#xm").value=settings.extraMaps||"";renderForm();renderData();status()}
+async function initStore(){
+  const timer=setTimeout(useLocal,10000);
+  try{
+    if(!window.claude||!window.claude.use){clearTimeout(timer);useLocal();return}
+    const [db,user]=await Promise.all([window.claude.use("db"),window.claude.use("user")]);
+    const uid=db&&user?await user.id():null;
+    if(!uid){clearTimeout(timer);useLocal();return}
+    const col=db.collection("data/users/"+uid);
+    col.onSnapshot(snap=>{
+      if(mode==="local")return;
+      const all=[];let st=null;
+      snap.docs.forEach(d=>{const v=d.data()||{};if(d.id==="settings")st=v;else if(d.id.startsWith("m-")&&Array.isArray(v.matches))all.push(...v.matches)});
+      matches=all;const before=JSON.stringify(settings);if(st)settings=Object.assign({extraHeroes:"",extraMaps:""},st);
+      if(mode==="connecting"&&!snap.metadata.fromCache){clearTimeout(timer);mode="cloud";DB=col;afterLoad();return}
+      if(JSON.stringify(settings)!==before){buildLists();renderForm()}
+      renderData();status();
+    },()=>{clearTimeout(timer);if(mode==="connecting")useLocal();else{mode="offline";status()}});
+  }catch(e){clearTimeout(timer);useLocal()}
+}
+
+document.addEventListener("click",e=>{
+  const t=e.target.closest("button");if(!t)return;
+  if(t.dataset.seg){const k=t.dataset.seg;F[k]=t.dataset.v;if(k==="fmt")refit();renderSeg();renderComps();if(k==="result")msg("");return}
+  if(t.dataset.side){const s=t.dataset.side,h=t.dataset.h,i=F[s].indexOf(h);if(i>=0){if(!(s==="team"&&h===F.hero))F[s].splice(i,1)}else addHero(s,h);renderComps();return}
+  if(t.dataset.edit){edit(t.dataset.edit);return}
+  if(t.dataset.del){del(t.dataset.del);return}
+});
+$("#form").addEventListener("input",e=>{const k=e.target.dataset.f;if(!k||k==="hero")return;F[k]=e.target.value});
+$("#heroSel").addEventListener("change",e=>{const old=F.hero,h=e.target.value;if(old)F.team=F.team.filter(x=>x!==old);F.hero=h;if(h&&!F.team.includes(h))addHero("team",h);renderComps()});
+$("#openQ").addEventListener("change",e=>{F.open=e.target.checked;refit();renderComps()});
+$("#saveBtn").addEventListener("click",save);
+$("#clearBtn").addEventListener("click",()=>{F=blank();msg("");renderForm()});
+$("#toastB").addEventListener("click",()=>{if(undoFn){const u=undoFn;undoFn=null;u();$("#toast").style.display="none"}});
+$("#fq").addEventListener("change",renderData);$("#ff").addEventListener("change",renderData);
+$("#moreBtn").addEventListener("click",()=>{showAll=true;renderData()});
+$("#copyBtn").addEventListener("click",copyRows);
+$("#imp").addEventListener("change",e=>{const f=e.target.files[0];if(f)importCSV(f);e.target.value=""});
+$("#xSave").addEventListener("click",()=>{settings.extraHeroes=$("#xh").value.trim();settings.extraMaps=$("#xm").value.trim();buildLists();renderForm();saveSettings();toast("Lists saved")});
+let downloads=null;
+$("#dlBtn").addEventListener("click",async()=>{const {text,n}=table(",",true);if(!n){toast("Nothing to save yet.");return}if(!downloads){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+text],{type:"text/csv"}));a.download=`overwatch-matches-${todayStr()}.csv`;document.body.appendChild(a);a.click();a.remove();return}try{await downloads.save({filename:`overwatch-matches-${todayStr()}.csv`,data:text});}catch(e){toast("The CSV wasn't saved. Copy rows works too.")}});
+
+drawScene();buildLists();F=blank();renderForm();renderData();
+if(!(window.claude&&window.claude.use)){
+  $("#syncBox").hidden=false;$("#syncUrl").value=sync.url;$("#gsPre").textContent=$("#gs").textContent.trim();
+  syncStatus(sync.url?(sync.queue.length?"":"Connected."):"Not connected yet.");
+  $("#syncSave").addEventListener("click",()=>{const u=$("#syncUrl").value.trim();if(u&&!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(u)){syncStatus("That doesn't look like a web app URL. It should start with https://script.google.com/macros/s/ and end with /exec.");return}sync.url=u;ls.set("owlog.sheetUrl",u);syncStatus(u?"Connected. New matches will go to your sheet.":"Disconnected.");flush()});
+  $("#syncAll").addEventListener("click",()=>{if(!sync.url){syncStatus("Paste your web app URL and click Connect first.");return}if(!matches.length){syncStatus("No matches to send yet.");return}const all=[...matches].sort((a,b)=>(a.t||"").localeCompare(b.t||"")).map(rowOf);for(let i=0;i<all.length;i+=200)queueSync({action:"upsert",rows:all.slice(i,i+200)})});
+  $("#gsCopy").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("#gs").textContent.trim());toast("Script copied")}catch(e){toast("Select the script below and copy it.")}});
+  $("#dlBtn").hidden=false;
+  flush();
+}
+if(window.claude&&window.claude.use)window.claude.use("downloads").then(d=>{if(d){downloads=d;$("#dlBtn").hidden=false}}).catch(()=>{});
+initStore();
+}
+</script>
+</body>
+</html>
